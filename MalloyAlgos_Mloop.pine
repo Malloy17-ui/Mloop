@@ -1,0 +1,331 @@
+//@version=5
+indicator("MalloyAlgos: Mloop", shorttitle="MA: Mloop", overlay=true, max_bars_back=500, max_labels_count=100, max_lines_count=10, max_tables_count=5)
+
+// ╔══════════════════════════════════════════════════════════════╗
+// ║              MalloyAlgos: Mloop  ·  by MalloyAlgos          ║
+// ╚══════════════════════════════════════════════════════════════╝
+//
+//  Features:
+//  · Range Filter line (stepped orange)
+//  · Smoothed EMA curve (blue)
+//  · Candle coloring (teal / red)
+//  · Auto trade management: Entry, TP1, TP2, Trail levels
+//  · LONG / SHORT signal labels
+//  · Top-right Pro Dashboard
+//  · Bottom-left MTF Bias table (1 / 5 / 15 / 60 / D)
+//  · Bottom-right Sensitivity table (5 levels)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// INPUTS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+grp_rf  = "⚙ Range Filter"
+grp_htf = "⚙ HTF"
+grp_vol = "⚙ Volatility / ATR"
+grp_tm  = "⚙ Trade Management"
+grp_ma  = "⚙ Moving Average"
+grp_col = "⚙ Colors"
+
+rf_period  = input.int   (14,   "RF ATR Period",        group=grp_rf)
+rf_mult    = input.float (1.5,  "RF Multiplier",        group=grp_rf)
+htf_tf     = input.timeframe("15", "HTF Timeframe",     group=grp_htf)
+atr_len    = input.int   (14,   "ATR Length",           group=grp_vol)
+tp1_mult   = input.float (1.5,  "TP1 ATR Multiplier",   group=grp_tm)
+tp2_mult   = input.float (3.0,  "TP2 ATR Multiplier",   group=grp_tm)
+trail_mult = input.float (1.0,  "Trail ATR Multiplier", group=grp_tm)
+ma_len     = input.int   (21,   "MA Length",            group=grp_ma)
+bull_col   = input.color (color.teal, "Bull Color",     group=grp_col)
+bear_col   = input.color (color.red,  "Bear Color",     group=grp_col)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// RANGE FILTER  (stepped ATR envelope)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+atr_val  = ta.atr(atr_len)
+rng_size = ta.atr(rf_period) * rf_mult
+
+var float rf = na
+rf := na(rf[1]) ? close :
+      close > rf[1] + rng_size ? close - rng_size :
+      close < rf[1] - rng_size ? close + rng_size :
+      rf[1]
+
+rf_bull = close > rf
+rf_bear = close < rf
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// HTF TREND
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[htf_c, htf_e50] = request.security(syminfo.tickerid, htf_tf, [close, ta.ema(close, 50)])
+htf_bull  = htf_c > htf_e50
+htf_trend = htf_bull ? "UPTREND" : "DOWNTREND"
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// VOLATILITY
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+atr_pct = (atr_val / close) * 100
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SMOOTHED MA
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+smooth_ma = ta.ema(close, ma_len)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MTF BIAS  (price vs EMA-20 on each timeframe)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[c1,  e1 ] = request.security(syminfo.tickerid, "1",  [close, ta.ema(close, 20)])
+[c5,  e5 ] = request.security(syminfo.tickerid, "5",  [close, ta.ema(close, 20)])
+[c15, e15] = request.security(syminfo.tickerid, "15", [close, ta.ema(close, 20)])
+[c60, e60] = request.security(syminfo.tickerid, "60", [close, ta.ema(close, 20)])
+[cD,  eD ] = request.security(syminfo.tickerid, "D",  [close, ta.ema(close, 20)])
+
+bias_1  = c1  > e1
+bias_5  = c5  > e5
+bias_15 = c15 > e15
+bias_60 = c60 > e60
+bias_D  = cD  > eD
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SENSITIVITY SIGNALS  (range filter at 5 multiplier levels)
+// Each call site has its own persistent `var` state in Pine
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+get_sens(mult) =>
+    rng = atr_val * mult
+    var float f = na
+    f := na(f[1]) ? close :
+         close > f[1] + rng ? close - rng :
+         close < f[1] - rng ? close + rng :
+         f[1]
+    close > f
+
+sens_1  = get_sens(0.5)
+sens_3  = get_sens(1.0)
+sens_5  = get_sens(1.5)
+sens_10 = get_sens(2.0)
+sens_15 = get_sens(3.0)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// TRADE MANAGEMENT
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+long_sig  = rf_bull and not rf_bull[1]   // Range filter flips bullish
+short_sig = rf_bear and not rf_bear[1]   // Range filter flips bearish
+
+var bool  in_trade  = false
+var bool  is_long   = false
+var float entry_p   = na
+var float tp1_p     = na
+var float tp2_p     = na
+var float trail_p   = na
+var int   longs_ct  = 0
+var int   shorts_ct = 0
+
+// ── Entry ──────────────────────────────────────────
+if long_sig and not in_trade
+    in_trade  := true
+    is_long   := true
+    entry_p   := close
+    tp1_p     := close + atr_val * tp1_mult
+    tp2_p     := close + atr_val * tp2_mult
+    trail_p   := close - atr_val * trail_mult
+    longs_ct  += 1
+    label.new(bar_index, low, "LONG 1:1",
+     color=color.new(color.green, 0), textcolor=color.white,
+     style=label.style_label_up, size=size.small)
+
+if short_sig and not in_trade
+    in_trade  := true
+    is_long   := false
+    entry_p   := close
+    tp1_p     := close - atr_val * tp1_mult
+    tp2_p     := close - atr_val * tp2_mult
+    trail_p   := close + atr_val * trail_mult
+    shorts_ct += 1
+    label.new(bar_index, high, "SHORT 1:1",
+     color=color.new(color.red, 0), textcolor=color.white,
+     style=label.style_label_down, size=size.small)
+
+// ── Exit at TP2 or opposing signal ─────────────────
+if in_trade
+    if is_long  and (close >= tp2_p or short_sig)
+        in_trade := false
+    if not is_long and (close <= tp2_p or long_sig)
+        in_trade := false
+
+// ── Live metrics ───────────────────────────────────
+pnl_pts      = in_trade ? (is_long ? close - entry_p : entry_p - close) : 0.0
+dist_trail_v = in_trade ? math.abs(close - trail_p) : na
+dist_tp1_v   = in_trade ? math.abs(tp1_p  - close)  : na
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// PLOTS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+// Candle coloring
+barcolor(rf_bull ? bull_col : bear_col)
+
+// Lines
+plot(smooth_ma, "Smooth MA",    color=color.new(color.blue, 20), linewidth=2)
+plot(rf,        "Range Filter", color=color.orange,              linewidth=2)
+
+// Trade levels (disappear when flat)
+plot(in_trade ? entry_p : na, "Entry", color=color.new(color.blue,  0), linewidth=1, style=plot.style_linebr)
+plot(in_trade ? tp1_p   : na, "TP1",   color=color.new(color.green, 0), linewidth=1, style=plot.style_linebr)
+plot(in_trade ? tp2_p   : na, "TP2",   color=color.new(color.lime,  0), linewidth=1, style=plot.style_linebr)
+plot(in_trade ? trail_p : na, "Trail", color=color.new(color.teal,  0), linewidth=1, style=plot.style_linebr)
+
+// Right-side level labels (refresh on last bar)
+var label lbl_tp1   = na
+var label lbl_tp2   = na
+var label lbl_entry = na
+var label lbl_trail = na
+
+if barstate.islast
+    label.delete(lbl_tp1)
+    label.delete(lbl_tp2)
+    label.delete(lbl_entry)
+    label.delete(lbl_trail)
+    if in_trade
+        lbl_tp1   := label.new(bar_index + 2, tp1_p,   "TP1",   color=color.new(color.green, 0), textcolor=color.white, style=label.style_label_left, size=size.small)
+        lbl_tp2   := label.new(bar_index + 2, tp2_p,   "TP2",   color=color.new(color.lime,  0), textcolor=color.white, style=label.style_label_left, size=size.small)
+        lbl_entry := label.new(bar_index + 2, entry_p, "Entry", color=color.new(color.blue,  0), textcolor=color.white, style=label.style_label_left, size=size.small)
+        lbl_trail := label.new(bar_index + 2, trail_p, "Trail", color=color.new(color.teal,  0), textcolor=color.white, style=label.style_label_left, size=size.small)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// THEME PALETTE
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+c_bg    = color.new(#0d0d1f, 5)
+c_hdr   = color.new(#1a1a3e, 0)
+c_purp  = color.new(#5a10c8, 15)
+c_lbl   = color.new(color.silver, 0)
+c_val   = color.new(color.white,  0)
+c_bull  = color.new(color.lime,   0)
+c_bear  = color.new(color.red,    0)
+sz      = size.small
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// PRO DASHBOARD  (top right)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var table dash = table.new(position.top_right, 2, 15,
+ bgcolor=c_bg,
+ border_color=color.new(color.gray, 60), border_width=1,
+ frame_color=color.new(#7b2fff, 40),     frame_width=1)
+
+if barstate.islast
+    // ── Header ────────────────────────────────────────
+    table.cell(dash, 0, 0, "MalloyAlgos: Mloop", text_color=color.white, bgcolor=c_purp, text_size=sz)
+    table.cell(dash, 1, 0, "",                    text_color=color.white, bgcolor=c_purp, text_size=sz)
+
+    // ── Market signals ────────────────────────────────
+    table.cell(dash, 0, 1, "Range Filter",         text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 1, rf_bull ? "BULLISH" : "BEARISH",
+     text_color=rf_bull ? c_bull : c_bear, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 2, "HTF (" + htf_tf + ")", text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 2, htf_trend,
+     text_color=htf_bull ? c_bull : c_bear, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 3, "Volatility", text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 3,
+     str.tostring(math.round(atr_val, 2)) + " | " + str.tostring(math.round(atr_pct, 0)) + "%",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    // ── Position sub-header ───────────────────────────
+    table.cell(dash, 0, 4, "── Position ──", text_color=color.white, bgcolor=c_purp, text_size=sz)
+    table.cell(dash, 1, 4, "",               text_color=color.white, bgcolor=c_purp, text_size=sz)
+
+    // ── Position details ──────────────────────────────
+    t_status = in_trade ? (is_long ? "LONG" : "SHORT") : "FLAT"
+    t_col    = in_trade ? (is_long ? c_bull : c_bear) : color.gray
+
+    table.cell(dash, 0, 5, "Status",     text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 5, t_status,     text_color=t_col, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 6, "TP1",        text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 6, in_trade ? str.tostring(math.round(tp1_p, 2)) : "—",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 7, "TP2",        text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 7, in_trade ? str.tostring(math.round(tp2_p, 2)) : "—",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    pnl_r = math.round(pnl_pts, 2)
+    table.cell(dash, 0, 8, "P&L (pts)",  text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 8, str.tostring(pnl_r),
+     text_color=pnl_r >= 0 ? c_bull : c_bear, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 9, "Entry Price", text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 9, in_trade ? str.tostring(math.round(entry_p, 2)) : "—",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 10, "Dist to Trail", text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 10, in_trade ? str.tostring(math.round(dist_trail_v, 2)) : "—",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 11, "Dist to TP1", text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 11, in_trade ? str.tostring(math.round(dist_tp1_v, 2)) : "—",
+     text_color=c_val, bgcolor=c_hdr, text_size=sz)
+
+    // ── Session ticker ────────────────────────────────
+    table.cell(dash, 0, 12, "Today",       text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 12, syminfo.ticker, text_color=color.new(color.orange, 0), bgcolor=c_hdr, text_size=sz)
+
+    // ── Trade counters ────────────────────────────────
+    table.cell(dash, 0, 13, "Longs",             text_color=c_lbl,  bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 13, str.tostring(longs_ct),  text_color=c_bull, bgcolor=c_hdr, text_size=sz)
+
+    table.cell(dash, 0, 14, "Shorts",            text_color=c_lbl,  bgcolor=c_hdr, text_size=sz)
+    table.cell(dash, 1, 14, str.tostring(shorts_ct), text_color=c_bear, bgcolor=c_hdr, text_size=sz)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// MTF BIAS TABLE  (bottom left)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var table mtf_t = table.new(position.bottom_left, 2, 6,
+ bgcolor=c_bg,
+ border_color=color.new(color.gray, 60), border_width=1,
+ frame_color=color.new(#7b2fff, 40),     frame_width=1)
+
+if barstate.islast
+    table.cell(mtf_t, 0, 0, "MTF Bias", text_color=color.white, bgcolor=c_purp, text_size=sz)
+    table.cell(mtf_t, 1, 0, "Signal",   text_color=color.white, bgcolor=c_purp, text_size=sz)
+
+    biases = array.from(bias_1, bias_5, bias_15, bias_60, bias_D)
+    tfs    = array.from("1", "5", "15", "60", "D")
+
+    for i = 0 to 4
+        b = array.get(biases, i)
+        table.cell(mtf_t, 0, i + 1, array.get(tfs, i),
+         text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+        table.cell(mtf_t, 1, i + 1, b ? "BULL" : "BEAR",
+         text_color=b ? c_bull : c_bear, bgcolor=c_hdr, text_size=sz)
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+// SENSITIVITY TABLE  (bottom right)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+var table sens_t = table.new(position.bottom_right, 2, 6,
+ bgcolor=c_bg,
+ border_color=color.new(color.gray, 60), border_width=1,
+ frame_color=color.new(#7b2fff, 40),     frame_width=1)
+
+if barstate.islast
+    table.cell(sens_t, 0, 0, "Sensitivity", text_color=color.white, bgcolor=c_purp, text_size=sz)
+    table.cell(sens_t, 1, 0, "Signal",      text_color=color.white, bgcolor=c_purp, text_size=sz)
+
+    sens_arr  = array.from(sens_1, sens_3, sens_5, sens_10, sens_15)
+    sens_lbls = array.from("1", "3", "5", "10", "15")
+
+    for i = 0 to 4
+        s = array.get(sens_arr, i)
+        table.cell(sens_t, 0, i + 1, array.get(sens_lbls, i),
+         text_color=c_lbl, bgcolor=c_hdr, text_size=sz)
+        table.cell(sens_t, 1, i + 1, s ? "BULL" : "BEAR",
+         text_color=s ? c_bull : c_bear, bgcolor=c_hdr, text_size=sz)
